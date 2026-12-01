@@ -1,5 +1,6 @@
 """JBL soundbar remote entity - full button surface for activities."""
 
+import asyncio
 import logging
 from typing import Any
 
@@ -124,9 +125,32 @@ class JBLRemote(RemoteEntity):
             if cmd_id == remote.Commands.TOGGLE:
                 await self._device.power_toggle()
                 return StatusCodes.OK
-            if cmd_id != remote.Commands.SEND_CMD:
+            params = params or {}
+            if cmd_id == remote.Commands.SEND_CMD:
+                commands = [params.get("command", "")]
+            elif cmd_id == remote.Commands.SEND_CMD_SEQUENCE:
+                sequence = params.get("sequence", [])
+                commands = sequence.split(",") if isinstance(sequence, str) else list(sequence or [])
+            else:
                 return StatusCodes.NOT_IMPLEMENTED
-            return await self._run((params or {}).get("command", ""))
+            try:
+                repeat = max(1, int(params.get("repeat", 1) or 1))
+                delay = int(params.get("delay", 0) or 0) / 1000
+            except (TypeError, ValueError):
+                return StatusCodes.BAD_REQUEST
+            commands = [str(command).strip() for command in commands if str(command).strip()]
+            if not commands:
+                return StatusCodes.BAD_REQUEST
+            first = True
+            for _ in range(repeat):
+                for command in commands:
+                    if not first and delay:
+                        await asyncio.sleep(delay)
+                    first = False
+                    status = await self._run(command)
+                    if status != StatusCodes.OK:
+                        return status
+            return StatusCodes.OK
         except Exception as err:  # pylint: disable=broad-exception-caught
             _LOG.error("[%s] Remote command error (%s): %s", entity.id, cmd_id, err)
             return StatusCodes.SERVER_ERROR

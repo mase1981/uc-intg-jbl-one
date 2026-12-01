@@ -44,6 +44,7 @@ class JBLDevice(PollingDevice):
         self._device_config = device_config
         self._client: JBLClient | None = None
         self._connect_lock: asyncio.Lock = asyncio.Lock()
+        self._lifecycle_lock: asyncio.Lock = asyncio.Lock()
         self._state: str = STATE_UNAVAILABLE
 
         # Playback / media state.
@@ -112,6 +113,10 @@ class JBLDevice(PollingDevice):
         return "authentics" in (self.model or "").lower()
 
     # -- connection lifecycle ------------------------------------------
+    async def connect(self) -> bool:
+        async with self._lifecycle_lock:
+            return await super().connect()
+
     async def establish_connection(self) -> JBLClient:
         async with self._connect_lock:
             if self._client is None:
@@ -210,12 +215,13 @@ class JBLDevice(PollingDevice):
         self._state = STATE_ON if self.play_medium != "UNKNOWN" else STATE_STANDBY
 
     async def disconnect(self) -> None:
-        async with self._connect_lock:
-            if self._client is not None:
-                await self._client.close()
-                self._client = None
-        self._state = STATE_UNAVAILABLE
-        await super().disconnect()
+        async with self._lifecycle_lock:
+            async with self._connect_lock:
+                if self._client is not None:
+                    await self._client.close()
+                    self._client = None
+            self._state = STATE_UNAVAILABLE
+            await super().disconnect()
 
     # -- commands ------------------------------------------------------
     async def _send_key(self, key: str) -> bool:
